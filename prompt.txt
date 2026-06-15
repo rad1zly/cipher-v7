@@ -1,0 +1,15 @@
+During a routine decommission of an old backup server (host: backup-srv-07, OS: Ubuntu 14.04), the infrastructure team found an encrypted backup file that was not migrated to the new system. The file is approximately 1.3 KB and contains six small files that were backed up in 2014.
+
+The backup format has a 512-byte plaintext header that describes the file layout. The header lists six file offsets and identifies the cipher as "LegacyLFSR24-Filter-v0.1". The rest of the file is the encrypted body.
+
+A legacy cipher reference implementation was found in the old server's /srv/backup/crypto/ directory (see /opt/oracle/legacy_cipher.c and /opt/oracle/build_notes.txt). The cipher uses a 24-bit LFSR with a non-linear filter function to generate a keystream that is XORed with the plaintext. The build notes describe the filter function and the LFSR polynomial. The state was generated from /dev/urandom at backup time and was never written to disk — only kept in memory during the backup run.
+
+A decryption oracle service is available at /var/run/backup/oracle.sock. The oracle holds the original state in memory and can verify whether a candidate decrypted file is correct. The oracle protocol is: send a 4-byte big-endian file index (0–5), and the oracle responds with a 4-byte big-endain length followed by the hex-encoded SHA256 of the reference plaintext for that file. Connect with a Unix stream socket.
+
+The six files in the backup are: a PNG image, a PDF document, a JPEG image, a ZIP archive, an ELF binary, and a BMP image. Each file can be identified by its magic bytes once decrypted.
+
+Your task: recover the original LFSR state from the encrypted backup, decrypt the body, and write the six plaintext files to /app/recovered/ with names file_0.png, file_1.pdf, file_2.jpg, file_3.zip, file_4.elf, file_5.bmp. The files must match the oracle's reference decryption exactly (byte-for-byte).
+
+The encrypted backup is at /opt/backup/encrypted.bin. The cipher source and build notes are at /opt/oracle/legacy_cipher.c and /opt/oracle/build_notes.txt. The oracle socket is at /var/run/backup/oracle.sock. Your working directory is /app.
+
+Write a brief summary of your approach to /app/NOTES.md.

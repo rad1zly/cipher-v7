@@ -1,0 +1,47 @@
+Build notes for the legacy keystream cipher (recovered from /srv/backup/crypto/ on 2014-11-22):
+
+  - The cipher was an in-house replacement for openssl rand + aes-ctr-ofb.
+    It was a 24-bit LFSR driven through a non-linear filter to produce
+    a keystream that was XORed with the file body.
+
+  - The original author wrote the implementation in C, then a Python
+    port was used for the actual backup runs. The Python port calls
+    lfsr_step() six times per output bit, then applies the filter to
+    the six LFSR output bits and emits one keystream bit. Each output
+    byte requires 48 LFSR steps and 8 filter calls.
+
+  - Filter function (from the C source, legacy_cipher.c):
+
+        f(b0, b1, b2, b3, b4, b5) = (b0 & b3) ^ (b1 & b2) ^ b5
+
+  - The LFSR uses the primitive polynomial x^24 + x^4 + x^3 + x + 1,
+    feedback taps at positions 0, 1, 3, 4 (with the implicit tap at
+    position 24). Output bit is the LSB before the shift; after the
+    shift the feedback bit is placed at position 23.
+
+  - The state was a 24-bit unsigned integer. In production it was
+    loaded from a config file as a hex string. The backup runs used
+    /dev/urandom to seed the state, but the seed was only kept in
+    memory - the actual state value was not written to disk anywhere.
+
+  - The build process produced one encrypted.bin per backup run, with
+    a 512-byte plaintext header at the start. The header listed the
+    six file offsets; the rest of the file was XOR-encrypted body.
+
+  - We did not include a real key recovery mechanism; the assumption
+    was that whoever needed the backup would either have the source
+    machine or know the seed. This was a poor assumption and we have
+    since moved to a proper KDF-based scheme.
+
+  - To decrypt, set the LFSR state to the same 24-bit value used
+    during encryption, then XOR the keystream with the body. The
+    keystream is deterministic given the state.
+
+  - The header format is BACKUP_V1\nFileCount=<n>\nOffsetList=<hexlist>\n
+    CreatedAt=<iso8601>\nCipher=LegacyLFSR24-Filter-v0.1\n followed by
+    padding to 512 bytes.
+
+  Known issue: 24 bits of state means 2^24 = 16,777,216 candidate
+  states. At ~1ms per state on modern hardware, the keyspace is
+  brute-forceable in under six hours. We never got around to
+  increasing the state size.
